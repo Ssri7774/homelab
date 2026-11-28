@@ -26,4 +26,4 @@ resources:
 images:
   - name: __IMAGE__
     newName: forgejo.whatsoever.au/ssri7774/marga-platform
-    newTag: bb9b5c4212a85c8142d727f04b6741598d401470   # B-R2-UI-NAMES-AND-CLEANUP, migration 0013 (prev bf55445e2e6d3e1e5314206f3c1bf0edae398d42, client notes)
+    newTag: 249796b6bc0f12c0fa3681ab141c3abe64628e05   # B-R2-USER-PROFILE P1, migration 0014 (prev bb9b5c4212a85c8142d727f04b6741598d401470, author names)
