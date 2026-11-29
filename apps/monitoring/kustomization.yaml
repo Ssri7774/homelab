@@ -13,6 +13,8 @@ resources:
   - vault-alerts.yaml
   - eso-alerts.yaml
   - backup-alerts.yaml           # B-R1-09: backup failure / staleness / cannot-see
+  - flux-podmonitor.yaml         # B-R2-FLUX-PERSIST-ALERT: scrape the Flux controllers (up)
+  - flux-alerts.yaml             # B-R2-FLUX-PERSIST-ALERT: stalled Flux object + controller-down
   - grafana-secret.yaml
   - grafana-oauth-secret.yaml     # Authentik SSO client creds (Vault kv/grafana)
 

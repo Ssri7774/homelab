@@ -1,0 +1,35 @@
+# B-R2-FLUX-PERSIST-ALERT: scrape the four Flux controllers.
+#
+# MEASURED (precheck): nothing scraped flux-system before this - no PodMonitor or
+# ServiceMonitor for it existed in Git, and the Flux bootstrap does not ship one.
+# This gives Prometheus an `up` series per controller, which is what
+# FluxNotificationControllerDown watches (flux-alerts.yaml), plus the controllers'
+# own metrics (gotk_reconcile_duration_seconds, controller_runtime_*).
+#
+# Lives in monitoring/ (like traefik-servicemonitor.yaml) so nothing is added to
+# flux-system, which is bootstrap-managed (cluster/flux-system, not reconciled).
+# The flux-system NetworkPolicy `allow-scraping` already admits :8080 from every
+# namespace (precheck section 9 of B-R2-FLUX-FORGEJO-AUTH).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: flux-controllers
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack     # Prometheus podMonitorSelector
+spec:
+  namespaceSelector:
+    matchNames:
+      - flux-system
+  selector:
+    matchExpressions:
+      - key: app
+        operator: In
+        values:
+          - source-controller
+          - kustomize-controller
+          - helm-controller
+          - notification-controller
+  podMetricsEndpoints:
+    - port: http-prom                 # containerPort 8080 on every controller (gotk-components.yaml)
+      interval: 30s

@@ -1,0 +1,83 @@
+# B-R2-FLUX-PERSIST-ALERT: level-triggered Flux alerts (the backstop to the
+# event-based apps/flux-notifications Alert, which only fires on transitions and
+# so missed tailscale-operator sitting Ready=False for 112 days).
+#
+# Path: Prometheus -> Alertmanager -> the existing notify="slack" route
+# (alertmanager-config.yaml, matcher strategy None, so the source namespace does
+# not matter) -> #homelab-alerts. If Prometheus or Alertmanager themselves die,
+# the Watchdog -> healthchecks.io dead man's switch already covers it.
+#
+# WHY NOT gotk_reconcile_condition (the ticket's suggested metric): the Flux
+# controllers stopped exporting it in v2.1 (deprecated, replaced by kube-state-
+# metrics custom resource state). This cluster runs Flux v2.8.6, so that metric
+# does not exist. The readiness signal is `gotk_resource_info`, produced by the
+# kube-state-metrics custom resource state config added to helmrelease.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: flux-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack   # Prometheus ruleSelector
+spec:
+  groups:
+    - name: flux
+      rules:
+        # A failing object does NOT sit at Ready=False: every retry flips it to
+        # Ready=Unknown (reconciling / Helm action running) and back. Matching only
+        # ready="False" would reset `for` on every retry and never fire for anything
+        # that retries faster than 15m - the exact failure this ticket exists for.
+        # So: match False OR Unknown, and aggregate the `ready` label away, so the
+        # alert's identity (kind/namespace/name) is continuous across the flips.
+        # Excluded on purpose: suspended objects (deliberate) and ready="" (objects
+        # that carry no Ready condition at all, e.g. OCI HelmRepository n8n-oci).
+        - alert: FluxReconcileStalled
+          expr: |
+            max by (customresource_kind, exported_namespace, name) (
+              gotk_resource_info{ready=~"False|Unknown", suspended!="true"}
+            ) == 1
+          for: 15m
+          labels:
+            severity: warning
+            notify: slack
+          annotations:
+            summary: "Flux {{ $labels.customresource_kind }} {{ $labels.exported_namespace }}/{{ $labels.name }} has not been Ready for 15m"
+            description: "Not Ready (False or stuck reconciling) for 15m+; the event alert only reports transitions, so this one repeats until fixed. Check: flux get all -A --status-selector ready=false ; flux get all -A --status-selector ready=unknown ; kubectl -n {{ $labels.exported_namespace }} describe {{ $labels.customresource_kind }} {{ $labels.name }}"
+        # checks-that-cannot-see: if kube-state-metrics loses its Flux config or
+        # RBAC, or the scrape breaks, FluxReconcileStalled goes quiet instead of
+        # firing. GitRepository flux-system always exists, so it is the canary.
+        - alert: FluxResourceMetricsMissing
+          expr: absent(gotk_resource_info{customresource_kind="GitRepository", exported_namespace="flux-system", name="flux-system"})
+          for: 10m
+          labels:
+            severity: critical
+            notify: slack
+          annotations:
+            summary: "Cannot see Flux object readiness"
+            description: "Prometheus has no gotk_resource_info for GitRepository flux-system/flux-system for 10m: kube-state-metrics down, its custom resource state config or RBAC broken, or the scrape failing. FluxReconcileStalled is blind until fixed. Check: kubectl -n monitoring logs deploy/kube-prometheus-stack-kube-state-metrics | grep -i customresource"
+        # The event-based Slack alert runs inside notification-controller. No
+        # controller = no events = silence, which looks the same as healthy.
+        # absent(up == 1) fires for: scaled to 0, deleted, crashlooping, not
+        # serving, or the scrape broken (all of which leave the event path blind
+        # or unverifiable).
+        - alert: FluxNotificationControllerDown
+          expr: absent(up{namespace="flux-system", pod=~"notification-controller-.*"} == 1)
+          for: 5m
+          labels:
+            severity: critical
+            notify: slack
+          annotations:
+            summary: "Flux notification-controller is down: the Flux event alerts are silent"
+            description: "No healthy scrape of notification-controller in flux-system for 5m. The event-based Flux->Slack alert (apps/flux-notifications) cannot fire while this is true. Check: kubectl -n flux-system get deploy,pods -l app=notification-controller"
+        # If source/kustomize/helm-controller is down, objects stop reconciling but
+        # keep their LAST Ready=True, so FluxReconcileStalled cannot see it. KSM
+        # deployment availability covers scaled-to-0 and crashloop.
+        - alert: FluxControllerDown
+          expr: kube_deployment_status_replicas_available{namespace="flux-system", deployment=~"source-controller|kustomize-controller|helm-controller"} < 1
+          for: 10m
+          labels:
+            severity: critical
+            notify: slack
+          annotations:
+            summary: "Flux {{ $labels.deployment }} has no available replica"
+            description: "flux-system/{{ $labels.deployment }} has had 0 available replicas for 10m. Flux objects keep their last status, so nothing else will look broken while nothing reconciles. Check: kubectl -n flux-system get pods -l app={{ $labels.deployment }}"
