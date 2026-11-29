@@ -91,6 +91,11 @@ spec:
     # extraRules grants list/watch on the Flux kinds below (read-only).
     # API versions must match what the cluster SERVES (precheck section 4).
     # A new Flux kind needs a block here AND a rule in rbac.extraRules.
+    # EVERY block MUST have its OWN help text (fix, QC 29 Nov 2026): KSM v2.15-v2.18
+    # SanitizeHeaders drops a store's header when it equals the previous store's,
+    # and that also drops the store's samples. The source.toolkit kinds sort
+    # consecutively, so with one shared help string only HelmRelease + Kustomization
+    # were ever exported. Fixed upstream in KSM v2.19.0; unique help works on both.
     kube-state-metrics:
       rbac:
         extraRules:
@@ -113,7 +118,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux GitRepository (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -127,7 +132,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux OCIRepository (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -141,7 +146,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux Bucket (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -155,7 +160,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux HelmRepository (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -169,7 +174,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux HelmChart (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -183,7 +188,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux Kustomization (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
@@ -197,7 +202,7 @@ spec:
                 metricNamePrefix: gotk
                 metrics:
                   - name: resource_info
-                    help: "Current state of a Flux object (B-R2-FLUX-PERSIST-ALERT)."
+                    help: "Current state of a Flux HelmRelease (B-R2-FLUX-PERSIST-ALERT)."
                     each:
                       type: Info
                       info:
