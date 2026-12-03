@@ -26,4 +26,4 @@ resources:
 images:
   - name: __IMAGE__
     newName: forgejo.whatsoever.au/ssri7774/marga-platform
-    newTag: ffd683e181da3d380d6177e0119a8919a6c70cb9   # B-R2-USER-PROFILE P2 dark mode, no migration (prev b9ee8cd954eadbc76a11b0dd9b12072611a876a7, B-R2-NOTES-FOLLOWUPS, no migration)
+    newTag: ea4e49762652d8a46b3db5b23c1dcc7198009d33   # B-R2-FEE-ESTIMATES A, migration 0015 (prev ffd683e181da3d380d6177e0119a8919a6c70cb9)
