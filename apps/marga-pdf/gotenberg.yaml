@@ -118,7 +118,27 @@ spec:
           # Chromium process can leave a core file even if a node's
           # core_pattern ever regressed (the marga-web rule, D3). The args are
           # passed through untouched (no shell word-splitting or globbing).
-          command: ["/usr/bin/tini", "--", "/bin/sh", "-c", "ulimit -c 0 && exec \"$@\"", "gotenberg-nocore"]
+          #
+          # Chromium's crash reporter (chrome_crashpad_handler) needs a crash
+          # database under $XDG_CONFIG_HOME (default $HOME/.config, read-only
+          # here): with no writable one the handler exits at launch and
+          # Gotenberg reports that Chromium failed to start, so the container
+          # crash-loops (B-R2-FEE-ESTIMATES C step 20, on the nodes' kernel).
+          # XDG_CONFIG_HOME (env below) points it into the memory /tmp. HOME
+          # and the cache home stay on the read-only root. On EVERY start the
+          # wrapper first empties /tmp (an emptyDir outlives a container
+          # restart: nothing a previous container left, a planted config or an
+          # OOM-interrupted request, reaches the next one), then builds that
+          # database READ-ONLY: crashpad starts, Chromium starts, and an
+          # ordinary crash can write no minidump (crashpad writes them itself,
+          # via ptrace, so RLIMIT_CORE does not cover it). Read-only stops
+          # accidents, not uid 1001 itself, which owns the tree and could
+          # chmod it back; the wipe (u+rwX first, so even a mode-000 directory
+          # is cleared) bounds that to one container's life.
+          # Re-run qc pdf-kernel-probe.sh on any image digest bump.
+          command: ["/usr/bin/tini", "--", "/bin/sh", "-c", "ulimit -c 0 && { chmod -R u+rwX /tmp 2>/dev/null || true; } && find /tmp -mindepth 1 -delete && D='/tmp/.config/chromium/Crash Reports' && mkdir -p \"$D/new\" \"$D/pending\" \"$D/completed\" \"$D/attachments\" && : > \"$D/settings.dat\" && chmod -R a-w /tmp/.config && exec \"$@\"", "gotenberg-nocore"]
+          env:                                 # one plain value: no secret reaches this process
+            - {name: XDG_CONFIG_HOME, value: /tmp/.config}
           args:
             - gotenberg
             - --api-bind-ip=127.0.0.1          # only the sidecar can reach it
@@ -173,7 +193,8 @@ spec:
           # Request = the observed peak (the B-R2-OOM-request-limit rule: the
           # scheduler must count what the pod really uses); limit = 2.4x it,
           # for amd64 and Chromium's own spikes; the memory /tmp (128Mi cap,
-          # 6 MiB observed) counts against it. No CPU limit (house style).
+          # 6 MiB observed; 9.2 MiB peak with 6 in flight after 3/3 added the
+          # crash database, 0 KiB, read-only) counts against it. No CPU limit (house style).
           resources:
             requests: {cpu: 100m, memory: 320Mi}
             limits: {memory: 768Mi}
