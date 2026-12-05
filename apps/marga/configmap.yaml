@@ -86,3 +86,12 @@ data:
   # about 120 kbit/s).
   DOCS_DOWNLOAD_IDLE_MS: "60000"
   DOCS_DOWNLOAD_DEADLINE_MS: "1800000"
+
+  # --- B-R2-FEE-ESTIMATES C: the fee estimate PDF renderer (apps/marga-pdf) ---
+  # The TLS sidecar's Service. lib/estimate-pdf/render.ts refuses anything but
+  # https to a DNS name here (plain http only to localhost, on a develop rig)
+  # and verifies the certificate against PDF_RENDERER_CA_FILE with the hostname
+  # checked. The renderer is NOT a readiness dependency: without it an issued
+  # estimate is saved and shows "PDF not generated - Retry".
+  PDF_RENDERER_URL: "https://gotenberg.marga-pdf.svc"
+  PDF_RENDERER_CA_FILE: "/etc/marga/pdf-ca/ca.crt"   # the marga-pdf-ca Secret volume

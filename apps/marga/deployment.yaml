@@ -92,6 +92,16 @@ spec:
               - {key: ACCESS_KEY_ID, path: ACCESS_KEY_ID}
               - {key: SECRET_ACCESS_KEY, path: SECRET_ACCESS_KEY}
               - {key: ca.crt, path: ca.crt}
+        # B-R2-FEE-ESTIMATES C: the PDF renderer's CA (public), web ONLY.
+        # optional, like docs-s3: the renderer is not a dependency of the CRM.
+        # Without it a render fails closed (no CA, no request) and the estimate
+        # waits for Retry.
+        - name: pdf-ca
+          secret:
+            secretName: marga-pdf-ca
+            optional: true
+            items:
+              - {key: ca.crt, path: ca.crt}
         - name: auth-ca
           secret:
             secretName: zitadel-auth-ca
@@ -271,6 +281,9 @@ spec:
               readOnly: true
             - name: docs-s3                # B-R2-DOCS D3: DOCS_S3_DIR
               mountPath: /etc/marga/docs-s3
+              readOnly: true
+            - name: pdf-ca                 # B-R2-FEE-ESTIMATES C: PDF_RENDERER_CA_FILE
+              mountPath: /etc/marga/pdf-ca
               readOnly: true
           # Readiness IS dependency-aware: pull the pod out of the Service when
           # Postgres/MinIO are unreachable, but don't kill it.
