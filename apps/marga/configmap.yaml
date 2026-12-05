@@ -58,7 +58,7 @@ data:
   # Real practice ONLY. Live QC that needs uploads adds the dummy Practice B
   # (00000000-0000-4000-8000-0000000000b0) for the run and removes it after
   # teardown (B-R2-UI-signout-allpages did both, 25 Nov 2026).
-  DOCS_UPLOAD_PRACTICES: "007e5b9c-ccbb-4b4f-84e0-2e6c8473ccc0,00000000-0000-4000-8000-0000000000b0"
+  DOCS_UPLOAD_PRACTICES: "007e5b9c-ccbb-4b4f-84e0-2e6c8473ccc0"
 
   # B-R2-UI-signout-allpages: PDF / JPEG / PNG open INLINE in a tab (no
   # decrypted copy in Downloads). Chrome renders an inline PDF in its own
