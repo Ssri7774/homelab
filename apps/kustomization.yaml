@@ -32,5 +32,7 @@ resources:
   - marga-backup-kustomization.yaml
   # B-R2-DOCS D3: isolated Flux Kustomization -> ./apps/marga-docs (the document store).
   - marga-docs-kustomization.yaml
+  # B-R2-FEE-ESTIMATES C: isolated Flux Kustomization -> ./apps/marga-pdf (the PDF renderer).
+  - marga-pdf-kustomization.yaml
   - authentik-kustomization.yaml
   - flux-notifications-kustomization.yaml

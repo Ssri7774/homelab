@@ -1,0 +1,39 @@
+# B-R2-FEE-ESTIMATES C: default-deny for the renderer, then exactly one flow in
+# and NOTHING out (DESIGN 4.2).
+#
+#   ingress  marga-web pods (ns marga) -> gotenberg :8443 (the TLS sidecar)
+#   egress   none at all - not even DNS. Gotenberg needs no name resolution
+#            (Chromium's resolver maps every host to NOTFOUND, and the API
+#            listens on 127.0.0.1), and the HTML it renders is self-contained.
+#            kubectl exec / logs go through the kubelet, not the pod network.
+#
+# Same enforcement caveat as apps/marga/networkpolicy.yaml: k3s's embedded
+# kube-router enforces these (B-R1-11 qc/live/01 proved it). PORTS ARE POD
+# PORTS (post-DNAT), so 8443, not the Service's 443. The kubelet's probes are
+# exec (gotenberg) and a node-local tcpSocket (the sidecar), as for marga-docs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  labels: {marga.platform/control: b-r2-fee-estimates-c-netpol}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gotenberg-ingress-from-marga-web
+  labels: {marga.platform/control: b-r2-fee-estimates-c-netpol}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: gotenberg}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: marga}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: marga-web}
+      ports:
+        - {protocol: TCP, port: 8443}

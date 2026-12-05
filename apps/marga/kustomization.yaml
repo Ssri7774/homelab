@@ -12,6 +12,7 @@ resources:
   - externalsecret-field-key.yaml # B-R1-08: pgcrypto field key (Vault)
   - externalsecret-doc-kek.yaml  # B-R2-DOCS D1: document KEK v1+v2 (Vault kv/marga/doc-kek; v2 active); D3 mounts it as a volume on web
   - externalsecret-docs-s3.yaml  # B-R2-DOCS D3: marga-web's key + CA for the marga-docs store (Vault kv/marga/docs)
+  - externalsecret-pdf-ca.yaml   # B-R2-FEE-ESTIMATES C: CA for the TLS hop to the PDF renderer (Vault kv/marga/pdf)
   - configmap.yaml
   - postgres-cluster.yaml
   - podmonitor.yaml              # B-R1-09: CNPG scrape that Prometheus actually selects

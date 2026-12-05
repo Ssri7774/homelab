@@ -1,0 +1,28 @@
+# B-R2-FEE-ESTIMATES C (DESIGN 4.2, decision D4): the fee estimate PDF renderer.
+#
+# Its OWN namespace, not marga: the renderer is a browser (Chromium, through
+# Gotenberg 8), the most CVE-prone software in the cluster, so it lives apart
+# from marga-web, which holds DOC_KEK, FIELD_KEY and decrypted documents in
+# memory. Its blast radius is "can render HTML": no egress at all, ingress
+# only from marga-web, no service-account token, no secret but its own TLS
+# key, nothing on disk. scripts/pdf-renderer-verify.mjs (marga-platform)
+# proves each of those against the running pod.
+#
+# Stateless: deleting this namespace loses nothing (an estimate's PDF lives in
+# the document store; a missing renderer only delays a PDF, the estimate shows
+# "PDF not generated - Retry"). So, unlike marga-docs, Flux may prune it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: marga-pdf
+  labels:
+    app.kubernetes.io/part-of: marga
+    # Pod Security Admission (security review r1 LOW-3): the API server
+    # itself refuses any pod here that is not "restricted" (non-root, no
+    # privilege escalation, ALL capabilities dropped, RuntimeDefault seccomp,
+    # no host namespaces or hostPath). The renderer complies; this makes it a
+    # gate before admission, not only a check after (pdf-renderer-verify).
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

@@ -17,6 +17,7 @@
 #   egress   marga-web                -> zitadel-proxy (ns zitadel) :8443
 #   egress   marga-web                -> homelab-minio (ns milvus-operator) :9000   (*)
 #   egress   marga-web                -> garage (ns marga-docs) :8443   (B-R2-DOCS D3)
+#   egress   marga-web                -> gotenberg (ns marga-pdf) :8443 (B-R2-FEE-ESTIMATES C)
 #   CNPG pods (any cnpg.io/cluster, incl. join/restore jobs) <-> each other :5432 :8000
 #   ingress  cnpg-system (operator)   -> marga-pg :8000   (instance manager status)
 #   ingress  monitoring (Prometheus)  -> marga-pg :9187   (metrics, backup alerts)
@@ -138,6 +139,17 @@ spec:
             matchLabels: {kubernetes.io/metadata.name: marga-docs}
           podSelector:
             matchLabels: {app.kubernetes.io/name: garage}
+      ports:
+        - {protocol: TCP, port: 8443}
+    # B-R2-FEE-ESTIMATES C: the fee estimate PDF renderer (its TLS sidecar's POD
+    # port). Exactly the gotenberg pod in marga-pdf; marga-pdf's own policy
+    # admits only these pods and gives the renderer no egress at all. Not a
+    # readiness dependency (no renderer = "PDF not generated - Retry").
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: marga-pdf}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: gotenberg}
       ports:
         - {protocol: TCP, port: 8443}
 ---

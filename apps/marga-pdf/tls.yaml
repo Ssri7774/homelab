@@ -1,0 +1,32 @@
+# TLS for the app -> renderer hop (DESIGN 4.2, risk R5). The request carries a
+# client's name and visa; the house rule is that personal data does not cross
+# the pod network in plaintext (Postgres is TLS, the docs store is TLS).
+# Gotenberg speaks plain HTTP, so an nginx sidecar terminates TLS on :8443 and
+# Gotenberg listens on 127.0.0.1 only - the marga-docs pattern (B-R2-DOCS D3).
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: pdf-ca
+spec:
+  ca:
+    secretName: pdf-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: gotenberg-tls
+spec:
+  secretName: gotenberg-tls
+  # Long-lived ON PURPOSE (the marga-docs reasoning): nginx loads the cert once
+  # and does not notice a renewal, so a 90-day cert would silently expire
+  # under it. 5 years under the 10-year CA; add it to the GATE rotation list
+  # beside kv/marga/backup, kv/marga/authtls and kv/marga-docs/store.
+  # Renewal = restart the gotenberg pod.
+  duration: 43800h      # 5y
+  renewBefore: 720h     # 30d
+  privateKey: {algorithm: ECDSA, size: 256}
+  usages: [server auth, digital signature]
+  dnsNames:
+    - gotenberg.marga-pdf.svc
+    - gotenberg.marga-pdf.svc.cluster.local
+  issuerRef: {kind: Issuer, name: pdf-ca}

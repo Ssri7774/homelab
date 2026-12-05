@@ -1,0 +1,28 @@
+# B-R2-FEE-ESTIMATES C: isolated Flux Kustomization for the fee estimate PDF
+# renderer, the marga-docs pattern: a broken renderer change fails only this
+# reconcile, and marga's own reconcile does not wait on it (the renderer is
+# not a readiness dependency of marga-web: no renderer = "PDF not generated -
+# Retry"). Listed in apps/kustomization.yaml.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: marga-pdf
+  namespace: flux-system
+spec:
+  interval: 10m
+  retryInterval: 1m
+  timeout: 5m
+  prune: true
+  wait: true
+  path: ./apps/marga-pdf
+  dependsOn:
+    - name: cert-manager-config   # Issuer/Certificate need cert-manager's CRDs
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+    namespace: flux-system
+  healthChecks:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: gotenberg
+      namespace: marga-pdf

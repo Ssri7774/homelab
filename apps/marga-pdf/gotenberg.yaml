@@ -1,0 +1,226 @@
+# B-R2-FEE-ESTIMATES C (DESIGN 4.2, decision D4): Gotenberg 8, Chromium only,
+# behind an nginx TLS sidecar. One replica (an outage only delays a PDF:
+# DESIGN 4.4, the estimate is the record and Retry renders it later).
+#
+# WHAT IT CAN DO: turn ONE self-contained HTML document into a PDF.
+#   * the -chromium image variant: LibreOffice is not in the image at all;
+#   * JavaScript off (--chromium-disable-javascript);
+#   * every URL Chromium could load is denied except the request's own files
+#     under /tmp (--chromium-allow-list / --chromium-deny-list), every host
+#     name resolves to nothing (--chromium-host-resolver-rules), private and
+#     public IPs are both refused, and the template inlines its fonts and logo
+#     as data: URIs, so a render never needs the network. Gotenberg's own
+#     pinning proxy enforces the lists for Chromium's internal traffic too
+#     (measured on the rig: Chromium's update check is refused by it);
+#   * the downloadFrom feature, webhooks, the PDF-engine routes and metrics
+#     collection are switched off; the sidecar forwards exactly two routes
+#     (POST /forms/chromium/convert/html, GET /health) and 404s the rest;
+#   * no egress at all (networkpolicy.yaml), no service-account token, no
+#     service links, no secret but its own TLS key (sidecar only).
+# WHAT IT KEEPS: nothing. Root filesystem read-only; the only writable path is
+# /tmp, an emptyDir with medium: Memory (Gotenberg's per-request working
+# directory and Chromium's profile); core dumps are discarded on every node
+# (core_pattern |/bin/false, B-R2-CORE-PATTERN-fix) and RLIMIT_CORE is 0 in
+# both containers anyway. Nothing about a request is logged (Gotenberg logs a
+# trace id and timings; nginx access_log off).
+#
+# Chromium's own sandbox is off inside the container (Gotenberg runs it
+# --no-sandbox; it would need user namespaces or SYS_ADMIN, which this pod
+# must not have). The pod is the sandbox: no capabilities, RuntimeDefault
+# seccomp, non-root, no privilege escalation, no network, no token.
+#
+# IMAGES ARE PINNED BY DIGEST (multi-arch index digests, checked against
+# Docker Hub on 5 Dec 2026). Chromium ships security fixes often: a monthly
+# digest bump is the expected toil (DESIGN 4.2); the Flux persist alert covers
+# a stuck rollout.
+#   gotenberg/gotenberg 8.40.0-chromium   (5 Nov 2026; Gotenberg 9 exists, D4 chose 8)
+#   nginxinc/nginx-unprivileged 1.30.6-alpine (stable, 19 Oct 2026)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gotenberg-tls-proxy
+data:
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    error_log stderr warn;   # fd 2 as inherited: nothing is opened by path
+    events {}
+    http {
+      # Every temp path in /tmp (a memory emptyDir): the root filesystem is
+      # read-only, and nginx creates all five at start even if unused.
+      client_body_temp_path /tmp/client_body;
+      proxy_temp_path       /tmp/proxy;
+      fastcgi_temp_path     /tmp/fastcgi;
+      uwsgi_temp_path       /tmp/uwsgi;
+      scgi_temp_path        /tmp/scgi;
+      access_log off;
+      server_tokens off;
+      server {
+        listen 8443 ssl;
+        ssl_certificate     /tls/tls.crt;
+        ssl_certificate_key /tls/tls.key;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        # The template is about 160 KB (fonts and logo inlined). 2m refuses
+        # anything else and the whole body fits the in-memory buffer, so a
+        # request body is never spooled, not even to the memory /tmp.
+        client_max_body_size    2m;
+        client_body_buffer_size 2m;
+        proxy_buffering off;   # the PDF streams back; never spooled
+        proxy_read_timeout 45s;
+        proxy_send_timeout 45s;
+        location = /forms/chromium/convert/html {
+          limit_except POST { deny all; }
+          proxy_pass http://127.0.0.1:3000;
+          proxy_http_version 1.1;
+        }
+        location = /health {
+          limit_except GET { deny all; }
+          proxy_pass http://127.0.0.1:3000;
+          proxy_http_version 1.1;
+        }
+        # Every other Gotenberg route (convert/url, screenshots, pdfengines,
+        # version, debug) is not reachable from the network.
+        location / { return 404; }
+      }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gotenberg
+  labels: {app.kubernetes.io/name: gotenberg, app.kubernetes.io/part-of: marga}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: {app.kubernetes.io/name: gotenberg}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: gotenberg, app.kubernetes.io/part-of: marga}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      affinity:
+        nodeAffinity:                  # off hp-master: the standing rule
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+      securityContext:
+        runAsNonRoot: true
+        fsGroup: 101                   # the TLS key is 0440, readable by root and gid 101 (nginx) only
+        seccompProfile: {type: RuntimeDefault}
+      terminationGracePeriodSeconds: 40
+      containers:
+        - name: gotenberg
+          image: gotenberg/gotenberg:8.40.0-chromium@sha256:a03fb9f9a7db6e1ff9b798137f3d9f60601ded73fe626b10fa72c920360b0efd
+          # tini (the image's entrypoint) -> sh sets RLIMIT_CORE to 0 -> exec
+          # gotenberg with the args below ("$@"), so neither Gotenberg nor any
+          # Chromium process can leave a core file even if a node's
+          # core_pattern ever regressed (the marga-web rule, D3). The args are
+          # passed through untouched (no shell word-splitting or globbing).
+          command: ["/usr/bin/tini", "--", "/bin/sh", "-c", "ulimit -c 0 && exec \"$@\"", "gotenberg-nocore"]
+          args:
+            - gotenberg
+            - --api-bind-ip=127.0.0.1          # only the sidecar can reach it
+            - --api-port=3000
+            - --api-timeout=30s
+            - --api-disable-download-from
+            - --api-download-from-max-entries=0
+            - --webhook-disable
+            - --pdfengines-disable-routes
+            - --prometheus-disable-collect
+            - --chromium-disable-javascript
+            - --chromium-allow-list=^file:///tmp/.*
+            - --chromium-deny-list=^(?!file:///tmp/).*
+            - --chromium-deny-private-ips
+            - --chromium-deny-public-ips
+            - --chromium-host-resolver-rules=MAP * ~NOTFOUND
+            - --chromium-auto-start
+            - --chromium-restart-after=50
+            - --chromium-max-concurrency=2
+            - --chromium-max-queue-size=8
+            - --log-level=info
+            - --log-std-format=json
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            exec: {command: ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: {command: ["curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/health"]}
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 4
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          # MEASURED on the slice C develop rig (this image, these flags, the
+          # read-only root and memory /tmp, in a 1 GiB cgroup; arm64 - the
+          # live amd64 figure is recorded by qc/live step 60 with kubectl top):
+          #   idle after start            164 MiB
+          #   60 sequential renders       peak 250 MiB
+          #   2 concurrent x 30           peak 314 MiB
+          #   2 web pods x 2 concurrent   peak 314 MiB (4 in flight, the renderer
+          #   x 25 (100 renders)          runs 2 and queues the rest; p95 430 ms)
+          #   across Chromium restarts (--chromium-restart-after=50) included.
+          #   CPU about 225 ms per render (the largest template), bursty.
+          # Request = the observed peak (the B-R2-OOM-request-limit rule: the
+          # scheduler must count what the pod really uses); limit = 2.4x it,
+          # for amd64 and Chromium's own spikes; the memory /tmp (128Mi cap,
+          # 6 MiB observed) counts against it. No CPU limit (house style).
+          resources:
+            requests: {cpu: 100m, memory: 320Mi}
+            limits: {memory: 768Mi}
+        - name: tls
+          image: nginxinc/nginx-unprivileged:1.30.6-alpine@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03
+          # nginx holds the TLS key and request bodies in memory: no core file
+          # either. (Skips the image's docker-entrypoint.d templating, which
+          # this config does not use and a read-only root could not run.)
+          command: ["/bin/sh", "-c", "ulimit -c 0 && exec nginx -g 'daemon off;'"]
+          ports:
+            - {name: https, containerPort: 8443}
+          volumeMounts:
+            - {name: proxy-config, mountPath: /etc/nginx/nginx.conf, subPath: nginx.conf}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: nginx-tmp, mountPath: /tmp}
+          readinessProbe:
+            tcpSocket: {port: 8443}
+            periodSeconds: 10
+          securityContext:
+            runAsUser: 101
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:                     # measured peak 5 MiB
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+      volumes:
+        - name: tmp
+          emptyDir: {medium: Memory, sizeLimit: 128Mi}
+        - name: nginx-tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        - {name: proxy-config, configMap: {name: gotenberg-tls-proxy}}
+        - name: tls
+          secret:
+            secretName: gotenberg-tls
+            defaultMode: 0440
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gotenberg
+  labels: {app.kubernetes.io/name: gotenberg}
+spec:
+  selector: {app.kubernetes.io/name: gotenberg}
+  ports:
+    - {name: https, port: 443, targetPort: https}
