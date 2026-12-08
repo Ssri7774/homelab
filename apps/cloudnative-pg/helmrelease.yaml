@@ -8,7 +8,16 @@ spec:
   chart:
     spec:
       chart: cloudnative-pg
-      version: "0.29.x"          # CNPG operator chart; floats on patch like your other apps
+      # B-R2-HA-SYNC S3: PINNED to the version running when this was written
+      # (chart 0.29.2 = operator 1.30.2, helm revision 3 of 17 Nov 2026; 0.29.2
+      # was also the newest 0.29.x in the repository index on 8 Dec 2026).
+      # Was "0.29.x": a floating patch release upgrades the operator
+      # unannounced, and every `supervised` CNPG cluster then rolls its
+      # standbys and waits for a manual switchover (17 Nov: operator pod
+      # created 13:30:42, marga-pg pods recreated 13:31 and 13:33).
+      # Upgrade deliberately: one bump per commit, with
+      # CnpgManualSwitchoverRequired live (apps/monitoring/cnpg-ha-alerts.yaml).
+      version: "0.29.2"
       sourceRef:
         kind: HelmRepository
         name: cloudnative-pg
@@ -19,3 +28,41 @@ spec:
   values:
     crds:
       create: true               # operator + CRDs, cluster-wide singleton
+    # B-R2-HA-SYNC S3: two leader-elected operator replicas (the operator runs
+    # with --leader-elect; lease db9c8771.cnpg.io, 15 s). CNPG failover is
+    # driven by the operator: with one replica on hp-worker-01, the node that
+    # also hosts the marga-pg primary, losing that node meant no failover until
+    # the operator pod was evicted (default 300 s) and restarted elsewhere.
+    # With two, the standby replica takes the lease in about 15 s. Both also
+    # serve the webhooks (failurePolicy Fail), so a single operator restart no
+    # longer blocks Cluster/Backup changes. Instances are not restarted by
+    # this change: same operator version, same instance pod template.
+    replicaCount: 2
+    affinity:
+      nodeAffinity:
+        # Never on hp-master (untainted control plane; it dies with the API anyway).
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+      podAntiAffinity:
+        # Never both on one node.
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels: {app.kubernetes.io/name: cloudnative-pg, app.kubernetes.io/instance: cloudnative-pg}
+        # Prefer one on hp-worker-01 and one on a NAS VM (labels from S2:
+        # homelab.whatsoever.au/failure-domain). Preferred, so the second
+        # replica still runs on the other NAS VM if hp-worker-01 is down.
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              topologyKey: homelab.whatsoever.au/failure-domain
+              labelSelector:
+                matchLabels: {app.kubernetes.io/name: cloudnative-pg, app.kubernetes.io/instance: cloudnative-pg}
+    # Deliberately NOT changed: tolerations (the draft shortened the
+    # not-ready/unreachable eviction to 30 s; with a leader-elected standby the
+    # failover no longer waits for eviction, and a short toleration would churn
+    # pods on brief NotReady blips), and no operator PDB (the design does not
+    # call for one; the chart has none; the required hostname anti-affinity
+    # already means one node drain evicts at most one replica).

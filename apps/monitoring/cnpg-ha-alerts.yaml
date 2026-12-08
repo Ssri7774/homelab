@@ -130,6 +130,38 @@ spec:
             summary: "{{ $labels.namespace }}: slot {{ $labels.slot_name }} is holding more than 2 GiB of WAL on the primary"
             description: "A standby is down or far behind. Bring it back or re-clone it before the primary's volume fills."
 
+        # B-R2-HA-SYNC S3: the CNPG operator runs 2 leader-elected replicas
+        # (apps/cloudnative-pg/helmrelease.yaml). The spread across failure
+        # domains is only preferred, and a rescheduled replica never moves back
+        # by itself. Running pods only (kube_pod_info also lists Pending, Failed
+        # and Evicted objects); de-duplicated per pod for kube-state-metrics rollouts.
+        - alert: CnpgOperatorDegraded
+          expr: |
+            kube_deployment_status_replicas_available{namespace="cnpg-system", deployment="cloudnative-pg"} < 2
+          for: 15m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "CNPG operator has fewer than 2 available replicas"
+            description: "Failover still works with 1 (leader election), but a loss of that node now stalls failover until the pod is rescheduled. kubectl -n cnpg-system get pods -o wide"
+        - alert: CnpgOperatorAllOnSynology
+          expr: |
+            (count(
+              kube_pod_info{namespace="cnpg-system", pod=~"cloudnative-pg-.*"}
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_status_phase{namespace="cnpg-system", pod=~"cloudnative-pg-.*", phase="Running"} == 1)
+            ) > 0)
+            unless on ()
+            (count(
+              kube_pod_info{namespace="cnpg-system", pod=~"cloudnative-pg-.*", node!="", node!~"syno-worker-.*"}
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_status_phase{namespace="cnpg-system", pod=~"cloudnative-pg-.*", phase="Running"} == 1)
+            ) > 0)
+          for: 30m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "Every running CNPG operator replica is on a Synology VM"
+            description: "A NAS outage takes both operators (and every Postgres volume) at once; after it, failover waits for a replica to start. In a quiet moment delete the non-leader operator pod on a NAS VM (kubectl -n cnpg-system get lease db9c8771.cnpg.io) so it reschedules to hp-worker-01."
+
     - name: coredns
       rules:
         # Cluster DNS down takes everything with it, INCLUDING this alert's
