@@ -6,9 +6,16 @@ metadata:
   name: marga-pg
   namespace: marga
 spec:
-  instances: 2                       # HA pair (tech-stack: HA + PITR). Drop to 1
-                                     # for the very first bootstrap if you want a
-                                     # lighter footprint, then scale up.
+  # B-R2-HA-SYNC S4: three instances, still ASYNC (quorum sync is S5, after the
+  # drill). With required hostname anti-affinity and the control-plane
+  # exclusion below, the three land on the three workers: the new marga-pg-3
+  # can only go to syno-worker-01. It is cloned with pg_basebackup from the
+  # primary (no volume snapshots exist here) onto a new 8Gi LUN on the NAS.
+  # What this does NOT buy: all three volumes are LUNs on the one Synology and
+  # two of the three pods run in VMs on it (DESIGN.md section 2).
+  # Rollback: build/B-R2-HA-SYNC/S4/RUNBOOK.md (the removed instance's PV is
+  # Retain, so its LUN keeps a copy of client data until it is reaped).
+  instances: 3
   imageName: ghcr.io/cloudnative-pg/postgresql:16.4
 
   # B-R2-CORE-PATTERN-fix (F4): SUPERVISED. When an instance needs a rollout
