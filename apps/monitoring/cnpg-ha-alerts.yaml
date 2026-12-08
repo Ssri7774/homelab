@@ -130,29 +130,6 @@ spec:
             summary: "{{ $labels.namespace }}: slot {{ $labels.slot_name }} is holding more than 2 GiB of WAL on the primary"
             description: "A standby is down or far behind. Bring it back or re-clone it before the primary's volume fills."
 
-        # B-R2-HA-SYNC S4: marga-pg runs 3 instances. S1's CnpgNoStandbyStreaming
-        # only fires with NO standby; these two say "one of the two is missing",
-        # which matters before S5 makes commits depend on a standby quorum.
-        - alert: MargaPgInstanceMissing
-          expr: count(cnpg_pg_replication_in_recovery{namespace="marga"}) < 3
-          for: 15m
-          labels: {severity: warning, notify: slack}
-          annotations:
-            summary: "marga-pg: only {{ $value }} of 3 instances report"
-            description: "An instance is down, Pending or not scraped. kubectl -n marga get pods -l cnpg.io/cluster=marga-pg -o wide; kubectl -n marga get cluster marga-pg"
-        # Counted on the standbys themselves (is_wal_receiver_up = a WAL receiver
-        # process exists), not on the primary: CNPG's streaming_replicas is
-        # count(*) of pg_stat_replication with no state filter, so a
-        # pg_basebackup sender would count as a standby. `or vector(0)` makes
-        # "no standby receiving at all" fire too.
-        - alert: MargaPgStandbyNotStreaming
-          expr: (count(cnpg_pg_replication_is_wal_receiver_up{namespace="marga"} == 1) or vector(0)) < 2
-          for: 15m
-          labels: {severity: warning, notify: slack}
-          annotations:
-            summary: "marga-pg: only {{ $value }} standby has a running WAL receiver (expected 2)"
-            description: "On the primary: select application_name, state from pg_stat_replication; on each standby: select status from pg_stat_wal_receiver. A standby that stays down also pins WAL (CnpgReplicationSlotRetainingWal)."
-
         # B-R2-HA-SYNC S3: the CNPG operator runs 2 leader-elected replicas
         # (apps/cloudnative-pg/helmrelease.yaml). The spread across failure
         # domains is only preferred, and a rescheduled replica never moves back
