@@ -1,0 +1,74 @@
+# B-R2-HA-SYNC slice S2: CoreDNS 1 -> 2 replicas, never on the control plane,
+# preferably one per failure domain. Design: vault build/B-R2-HA-SYNC/DESIGN.md
+# section 4 (option A'); runbook: build/B-R2-HA-SYNC/S2/RUNBOOK.md.
+#
+# NOT RECONCILED BY FLUX. Flux reconciles ./cluster and ./apps only; like the
+# Terraform next door, this file is applied by hand, from the merged commit:
+#
+#   kubectl apply --server-side --force-conflicts --field-manager=k3s-addon-patch \
+#     -f infrastructure/k3s-addons/coredns-ha.yaml
+#
+# WHY NOT FLUX (measured 8 Dec 2026, S2/read/04a-flux-diff-first-draft-REJECTED.txt):
+# Flux's own dry-run rejects a partial Deployment ("spec.selector: Required value ...
+# field is immutable"), although the API server accepts the same object from
+# kubectl server-side apply (S2/read/02). Merged under ./apps it would have
+# stopped the whole cluster-apps Kustomization from applying. A full
+# Deployment under Flux would fight k3s for every field.
+#
+# WHY A PARTIAL OBJECT. k3s owns this Deployment (Addon "coredns", source
+# /var/lib/rancher/k3s/server/manifests/coredns.yaml, field manager
+# deploy@hp-master). k3s's applied manifest sets no `replicas` and no
+# `affinity`, and k3s re-applies with a 3-way patch against its own last
+# applied manifest, so fields it never set survive a k3s restart (the
+# kubectl-rollout restartedAt annotation of 1 Oct 2026 survived the 24 Oct
+# power-on and the 14 Nov k3s restart). This file sets only those two fields
+# under the field manager k3s-addon-patch; everything else stays k3s's.
+# --force-conflicts is needed once: deploy@hp-master claimed the defaulted
+# replicas: 1 at creation (an Update claims every field present).
+#
+# DRIFT: nothing re-applies this automatically. The alerts CoreDNSReplicasReset,
+# CoreDNSOnControlPlane and CoreDNSAllOnSynology (apps/monitoring/cnpg-ha-alerts.yaml)
+# detect a reset; after any k3s upgrade run S2/qc/verify-s2.sh post and, if
+# needed, re-apply per the RUNBOOK section "After any k3s restart or upgrade"
+# (server-side diff first; STOP if k3s's own manifest now sets affinity or
+# replicas, because --force-conflicts would silently replace k3s's choice).
+#
+# PREREQUISITE (RUNBOOK step 2): the worker labels
+#   kubectl label node syno-worker-01 syno-worker-02 homelab.whatsoever.au/failure-domain=synology
+#   kubectl label node hp-worker-01 homelab.whatsoever.au/failure-domain=hp-worker-01
+# hp-master stays UNLABELLED. A custom key, not topology.kubernetes.io/zone: the
+# zone key switches on kube-scheduler's default zone spreading for every
+# workload without its own constraints. Without the labels the preferred
+# anti-affinity is a no-op, not an error.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coredns
+  namespace: kube-system
+spec:
+  replicas: 2
+  template:
+    spec:
+      affinity:
+        nodeAffinity:
+          # hp-master has NO taint (measured) and k3s's manifest tolerates the
+          # control-plane taint anyway, so without this a replica can land on
+          # hp-master and die with it, during exactly the outage it protects.
+          # Trade-off, deliberate: if hp-worker-01 AND the NAS are both down,
+          # CoreDNS has nowhere to run (it will not fall back to hp-master).
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: node-role.kubernetes.io/control-plane, operator: DoesNotExist}
+        # Prefer one replica per failure domain. Preferred, not required, so a
+        # dead hp-worker-01 still leaves 2 replicas (both on the NAS; the
+        # CoreDNSAllOnSynology alert says so, and nothing moves one back by
+        # itself). k3s's own hostname spread (DoNotSchedule) keeps the two on
+        # different nodes.
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: homelab.whatsoever.au/failure-domain
+                labelSelector:
+                  matchLabels: {k8s-app: kube-dns}

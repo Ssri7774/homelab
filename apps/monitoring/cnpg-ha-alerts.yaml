@@ -152,3 +152,58 @@ spec:
           annotations:
             summary: "Cluster DNS (CoreDNS) has no reachable replica"
             description: "Every in-cluster name lookup fails: Flux, Marga's DB connections, CNPG standby reconnects to marga-pg-rw. Recovery runs from hp-master's shell, where kubectl uses 127.0.0.1:6443 and needs no DNS: build/B-R2-HA-SYNC/DESIGN.md section 4.5."
+
+        # B-R2-HA-SYNC S2: CoreDNS runs 2 replicas through a partial patch of the
+        # k3s-owned Deployment that Flux does NOT reconcile
+        # (infrastructure/k3s-addons/coredns-ha.yaml, applied by hand), so
+        # nothing in Git re-asserts the live state; these four detect drift.
+        # Pod-placement rules count only RUNNING pods (kube_pod_info alone also
+        # lists Pending, Failed and Evicted pod objects).
+        - alert: CoreDNSDegraded
+          expr: sum(up{job="coredns"}) < 2
+          for: 10m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "CoreDNS is running on fewer than 2 reachable replicas"
+            description: "Cluster DNS has no spare. kubectl -n kube-system get pods -l k8s-app=kube-dns -o wide"
+        - alert: CoreDNSReplicasReset
+          expr: kube_deployment_spec_replicas{namespace="kube-system", deployment="coredns"} < 2
+          for: 30m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "CoreDNS desired replicas fell below 2 (a k3s upgrade or a person reset it)"
+            description: "Re-apply infrastructure/k3s-addons/coredns-ha.yaml (kubectl apply --server-side --force-conflicts --field-manager=k3s-addon-patch) after checking kubectl -n kube-system get deploy coredns -o yaml --show-managed-fields. S2 RUNBOOK."
+        - alert: CoreDNSOnControlPlane
+          expr: |
+            count(
+              kube_pod_info{namespace="kube-system", pod=~"coredns-.*", node="hp-master"}
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_status_phase{namespace="kube-system", pod=~"coredns-.*", phase="Running"} == 1)
+            ) > 0
+          for: 10m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "A CoreDNS replica is running on hp-master"
+            description: "The control-plane exclusion is missing (a k3s upgrade may have reset it). That replica dies with hp-master and leaves a dead kube-dns endpoint. Re-apply infrastructure/k3s-addons/coredns-ha.yaml."
+        # Both running replicas on the NAS VMs: legal for the scheduler (the
+        # spread across failure domains is only preferred), and after an
+        # hp-worker-01 outage a replica that moved to a NAS VM never moves back
+        # by itself.
+        - alert: CoreDNSAllOnSynology
+          expr: |
+            (count(
+              kube_pod_info{namespace="kube-system", pod=~"coredns-.*"}
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_status_phase{namespace="kube-system", pod=~"coredns-.*", phase="Running"} == 1)
+            ) > 0)
+            unless on ()
+            (count(
+              kube_pod_info{namespace="kube-system", pod=~"coredns-.*", node!="", node!~"syno-worker-.*"}
+              * on (namespace, pod) group_left ()
+              max by (namespace, pod) (kube_pod_status_phase{namespace="kube-system", pod=~"coredns-.*", phase="Running"} == 1)
+            ) > 0)
+          for: 30m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "Every running CoreDNS replica is on a Synology VM"
+            description: "A NAS outage would take cluster DNS down again. In a quiet moment delete one CoreDNS pod so it reschedules (the preferred anti-affinity sends it to hp-worker-01)."
