@@ -1,0 +1,154 @@
+# B-R2-HA-SYNC slice S1: CNPG HA alerts + CoreDNS-down. Rules only: nothing
+# else changes, nothing restarts. Design and evidence: vault
+# build/B-R2-HA-SYNC/DESIGN.md section 6 (and S1/RUNBOOK.md). Listed in
+# apps/monitoring/kustomization.yaml next to backup-alerts.yaml.
+# Conventions copied from backup-alerts.yaml (B-R1-09): label
+# release=kube-prometheus-stack (the Prometheus ruleSelector, measured
+# 8 Dec 2026), notify=slack (the only route that reaches Slack), and every
+# value rule has an absent() twin, because "what does this return when the
+# thing it watches is ABSENT?" is the question for every check.
+#
+# MEASURED 8 Dec 2026 (evidence/11-prometheus-metrics.txt):
+#  - The supervised-wait metric is cnpg_collector_manual_switchover_required
+#    (NOT cnpg_pg_manual_switchover_required as the backlog spelled it).
+#    Reported by every instance, labels namespace+pod, value 0 on all 6 pods.
+#  - cnpg_pg_replication_in_recovery: 0 on the primary, 1 on a standby.
+#  - cnpg_pg_replication_streaming_replicas: on the primary = number of
+#    streaming standbys (1 today on each cluster); 0 on standbys.
+#  - None of these carry a `cluster` label (only cnpg_collector_up does), so
+#    aggregate by namespace (one CNPG cluster per namespace here).
+#  - kube_deployment_status_replicas_available{deployment="coredns"} = 1.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cnpg-ha-alerts
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: cnpg-ha
+      rules:
+        # 1. A supervised update is waiting for a human. marga-pg and zitadel-pg
+        #    are primaryUpdateStrategy: supervised since 24 Nov; the operator
+        #    chart floats on 0.29.x, so a patch release arrives unannounced,
+        #    rolls the standbys and then WAITS with the primary on the old pod
+        #    template (Cluster Ready=False). 15m so a deliberate slice that
+        #    finishes its own switchover promptly does not page.
+        - alert: CnpgManualSwitchoverRequired
+          expr: |
+            max by (namespace) (cnpg_collector_manual_switchover_required{namespace=~"marga|zitadel|authentik"}) > 0
+          for: 15m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: CNPG update is waiting for a manual switchover"
+            description: "The standbys are updated; the primary is still on the old pod template and the Cluster is Ready=False. Finish it deliberately in a quiet window: build/B-R2-CORE-PATTERN-fix/README.md (switchover to the updated standby). kubectl -n {{ $labels.namespace }} get cluster -o wide"
+
+        - alert: CnpgSwitchoverMetricMissing
+          expr: |
+            absent(cnpg_collector_manual_switchover_required{namespace="marga"})
+            or absent(cnpg_collector_manual_switchover_required{namespace="zitadel"})
+            or absent(cnpg_collector_manual_switchover_required{namespace="authentik"})
+          for: 30m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "Cannot see CNPG supervised-update state for a Postgres cluster"
+            description: "cnpg_collector_manual_switchover_required is missing for marga, zitadel and/or authentik, so CnpgManualSwitchoverRequired can never fire. Check the scrape PodMonitors and the instance pods."
+
+        # 2. A pod became the primary in the last 15 minutes. Fires for planned
+        #    switchovers too (each slice lists it as expected); anything else is
+        #    an unplanned failover and the 22 Aug / 17 Nov 2026 kind of event
+        #    that nobody saw. Resolves by itself after the 15m window.
+        - alert: CnpgPrimaryChanged
+          expr: |
+            (max by (namespace, pod) (changes(cnpg_pg_replication_in_recovery{namespace=~"marga|zitadel|authentik"}[15m])) > 0)
+            and on (namespace, pod)
+            (cnpg_pg_replication_in_recovery{namespace=~"marga|zitadel|authentik"} == 0)
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: {{ $labels.pod }} became the PRIMARY in the last 15 minutes"
+            description: "If no planned switchover or supervised update was running, this was an UNPLANNED failover: record it. kubectl -n {{ $labels.namespace }} get cluster -o yaml (status.currentPrimary, timelineID); kubectl -n cnpg-system logs deploy/cloudnative-pg --since=30m | grep -iE 'failover|switchover|promot'"
+
+        # 3. Exactly one primary per cluster. More than one = split brain (or a
+        #    fencing gap); zero while instances still report = writes are down.
+        #    The absent() twin below covers "no instance reports at all".
+        - alert: CnpgMultiplePrimaries
+          expr: |
+            count by (namespace) (cnpg_pg_replication_in_recovery{namespace=~"marga|zitadel|authentik"} == 0) > 1
+          for: 2m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: {{ $value }} instances report as PRIMARY at once"
+            description: "Possible split brain: stop and look before anything else; do not promote or delete anything. kubectl -n {{ $labels.namespace }} get pods -l cnpg.io/cluster -o wide; kubectl -n {{ $labels.namespace }} get lease"
+
+        - alert: CnpgNoPrimary
+          expr: |
+            count by (namespace) (cnpg_pg_replication_in_recovery{namespace=~"marga|zitadel|authentik"})
+              unless on (namespace)
+            count by (namespace) (cnpg_pg_replication_in_recovery{namespace=~"marga|zitadel|authentik"} == 0)
+          for: 2m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: instances are up but none is PRIMARY (writes are down)"
+            description: "Expected during a failover for seconds; for 2m it means a stalled failover, a failover refused by the quorum check (failoverQuorum, primary + one standby lost), or the operator unable to act (API server down). kubectl -n {{ $labels.namespace }} get cluster -o wide; kubectl -n cnpg-system logs deploy/cloudnative-pg --since=15m"
+
+        - alert: CnpgInstanceMetricsMissing
+          expr: |
+            absent(cnpg_pg_replication_in_recovery{namespace="marga"})
+            or absent(cnpg_pg_replication_in_recovery{namespace="zitadel"})
+            or absent(cnpg_pg_replication_in_recovery{namespace="authentik"})
+          for: 10m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "No Postgres instance of marga, zitadel and/or authentik is reporting"
+            description: "Either every instance is down or the scrape is broken. Treat as DOWN until checked: kubectl get pods -A -l cnpg.io/cluster -o wide"
+
+        # 3b. No standby is streaming. Today (async) this is exactly when the
+        #     DEV-003 window stops being "sub-second": CNPG would still promote
+        #     a standby that had silently fallen behind. Nothing alerted on it.
+        #     max by namespace = the primary's count (standbys report 0).
+        - alert: CnpgNoStandbyStreaming
+          expr: |
+            max by (namespace) (cnpg_pg_replication_streaming_replicas{namespace=~"marga|zitadel|authentik"}) < 1
+          for: 5m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: no standby is streaming from the primary"
+            description: "A failover now would promote a stale standby (or none). kubectl -n {{ $labels.namespace }} get pods -l cnpg.io/cluster -o wide; on the primary: select * from pg_stat_replication"
+
+        # 4. A replication slot is holding WAL on the primary. Each standby has
+        #    an HA slot and max_slot_wal_keep_size is -1 (measured), so a
+        #    standby that stays down pins WAL until the 8Gi volume fills and
+        #    the PRIMARY stops. Measured rate ~63 segments (~1 GiB) a week on
+        #    marga, ~7.3 GiB free: weeks, not hours, but nothing watched it.
+        - alert: CnpgReplicationSlotRetainingWal
+          expr: |
+            max by (namespace, slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace=~"marga|zitadel|authentik"}) > 2 * 1024 * 1024 * 1024
+          for: 30m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "{{ $labels.namespace }}: slot {{ $labels.slot_name }} is holding more than 2 GiB of WAL on the primary"
+            description: "A standby is down or far behind. Bring it back or re-clone it before the primary's volume fills."
+
+    - name: coredns
+      rules:
+        # Cluster DNS down takes everything with it, INCLUDING this alert's
+        # delivery: Alertmanager resolves the Slack webhook host and the
+        # healthchecks ping host through CoreDNS. If DNS is fully down the
+        # Watchdog pings stop and healthchecks.io emails Sri from outside;
+        # this rule covers the partial cases (DNS for Alertmanager still up
+        # through its own cache, or a brief gap).
+        # Built on Prometheus's OWN scrape of CoreDNS (job="coredns", measured:
+        # evidence/17), not on kube-state-metrics: KSM runs only on
+        # hp-worker-01, so a KSM-based rule would page "DNS down" every time
+        # that node dies. The scrape targets come from the kube-dns endpoints:
+        # no Ready CoreDNS pod = no target = absent().
+        - alert: CoreDNSUnavailable
+          expr: |
+            sum(up{job="coredns"}) < 1
+            or absent(up{job="coredns"})
+          for: 2m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "Cluster DNS (CoreDNS) has no reachable replica"
+            description: "Every in-cluster name lookup fails: Flux, Marga's DB connections, CNPG standby reconnects to marga-pg-rw. Recovery runs from hp-master's shell, where kubectl uses 127.0.0.1:6443 and needs no DNS: build/B-R2-HA-SYNC/DESIGN.md section 4.5."

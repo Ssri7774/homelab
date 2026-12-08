@@ -13,6 +13,7 @@ resources:
   - vault-alerts.yaml
   - eso-alerts.yaml
   - backup-alerts.yaml           # B-R1-09: backup failure / staleness / cannot-see
+  - cnpg-ha-alerts.yaml          # B-R2-HA-SYNC S1: supervised-wait, primary change/count, standby streaming, slot WAL, CoreDNS down
   - flux-podmonitor.yaml         # B-R2-FLUX-PERSIST-ALERT: scrape the Flux controllers (up)
   - flux-alerts.yaml             # B-R2-FLUX-PERSIST-ALERT: stalled Flux object + controller-down
   - grafana-secret.yaml
