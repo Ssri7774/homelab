@@ -55,6 +55,24 @@ spec:
     limits:
       memory: 512Mi
 
+  postgresql:
+    parameters:
+      # B-R2-HA-SYNC S4b: cap the WAL a replication slot may hold. Without it, a
+      # standby that stays down pins WAL until the primary's volume fills and the
+      # PRIMARY stops. With it, the slot of a standby that falls more than the cap
+      # behind is invalidated at a checkpoint; the standby then catches up from
+      # the WAL archive (Barman Cloud plugin) and streams again by itself. T7
+      # (13 Dec 2026, operator 1.30.2, 2-instance cluster): back in 43 s, no
+      # restart; WITHOUT an archive it never recovers (re-clone needed). Changing
+      # it is a reload. marga-pg is not capped (3 instances: untested; and at
+      # its WAL rate the cap would be reached after the archive window).
+      # build/B-R2-HA-SYNC/S4b/qc/T7-RESULTS.md
+      # authentik: about 4.5 GiB of WAL a day, only 4.2 GiB free on 5Gi:
+      # without the cap one dead standby stops the primary in about 22 h.
+      # 2GB plus max_wal_size (1GB) stays under the 4.2 GiB free; wal_keep_size
+      # (512MB) overlaps the slot's retention rather than adding to it.
+      max_slot_wal_keep_size: "2GB"
+
   # Continuous WAL archiving + base backups through the Barman Cloud plugin to
   # ObjectStore authentik-pg-store (backup.yaml) -> Garage bucket cnpg-authentik.
   # Adding this rolls the instances: replica first, then a switchover (~20 s).

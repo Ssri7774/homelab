@@ -116,19 +116,22 @@ spec:
             summary: "{{ $labels.namespace }}: no standby is streaming from the primary"
             description: "A failover now would promote a stale standby (or none). kubectl -n {{ $labels.namespace }} get pods -l cnpg.io/cluster -o wide; on the primary: select * from pg_stat_replication"
 
-        # 4. A replication slot is holding WAL on the primary. Each standby has
-        #    an HA slot and max_slot_wal_keep_size is -1 (measured), so a
-        #    standby that stays down pins WAL until the 8Gi volume fills and
-        #    the PRIMARY stops. Measured rate ~63 segments (~1 GiB) a week on
-        #    marga, ~7.3 GiB free: weeks, not hours, but nothing watched it.
+        # 4. A replication slot is holding WAL on the primary: a standby is down
+        #    or far behind. Since S4b max_slot_wal_keep_size caps it on zitadel
+        #    (4GB) and authentik (2GB); marga-pg stays uncapped. Past the cap the
+        #    slot is invalidated and the standby must catch up from the WAL
+        #    archive (T7). zitadel and authentik advance about 4.5 GiB of WAL a
+        #    day, so 1 GiB fires about 5 to 6 h after a standby dies, before
+        #    either cap. A lost slot keeps its old restart_lsn, so this can stay
+        #    or come back firing after invalidation: check wal_status.
         - alert: CnpgReplicationSlotRetainingWal
           expr: |
-            max by (namespace, slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace=~"marga|zitadel|authentik"}) > 2 * 1024 * 1024 * 1024
+            max by (namespace, slot_name) (cnpg_pg_replication_slots_pg_wal_lsn_diff{namespace=~"marga|zitadel|authentik"}) > 1 * 1024 * 1024 * 1024
           for: 30m
           labels: {severity: warning, notify: slack}
           annotations:
-            summary: "{{ $labels.namespace }}: slot {{ $labels.slot_name }} is holding more than 2 GiB of WAL on the primary"
-            description: "A standby is down or far behind. Bring it back or re-clone it before the primary's volume fills."
+            summary: "{{ $labels.namespace }}: slot {{ $labels.slot_name }} is holding more than 1 GiB of WAL on the primary"
+            description: "A standby is down or far behind. On zitadel (4GB) and authentik (2GB) the slot is invalidated at max_slot_wal_keep_size and the standby must then catch up from the WAL archive: check that WAL is really being archived (the plugin's last archived WAL, not only ContinuousArchiving). On marga (uncapped) bring the standby back before the primary's volume fills. If it does not stream again within minutes of coming back, re-clone it (build/B-R2-HA-SYNC/S4b/RUNBOOK.md)."
 
         # B-R2-HA-SYNC S4: marga-pg runs 3 instances. S1's CnpgNoStandbyStreaming
         # only fires with NO standby; these two say "one of the two is missing",

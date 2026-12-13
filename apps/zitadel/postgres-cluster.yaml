@@ -87,6 +87,24 @@ spec:
   monitoring:
     enablePodMonitor: true
 
+  postgresql:
+    parameters:
+      # B-R2-HA-SYNC S4b: cap the WAL a replication slot may hold. Without it, a
+      # standby that stays down pins WAL until the primary's volume fills and the
+      # PRIMARY stops. With it, the slot of a standby that falls more than the cap
+      # behind is invalidated at a checkpoint; the standby then catches up from
+      # the WAL archive (Barman Cloud plugin) and streams again by itself. T7
+      # (13 Dec 2026, operator 1.30.2, 2-instance cluster): back in 43 s, no
+      # restart; WITHOUT an archive it never recovers (re-clone needed). Changing
+      # it is a reload. marga-pg is not capped (3 instances: untested; and at
+      # its WAL rate the cap would be reached after the archive window).
+      # build/B-R2-HA-SYNC/S4b/qc/T7-RESULTS.md
+      # zitadel: about 4.5 GiB of WAL a day (archive_timeout 300 s forces a
+      # segment every 5 min), 7.2 GiB free on 8Gi: without the cap one dead
+      # standby stops the primary in about 1.6 days; with it, the slot is
+      # invalidated after about 21 h and the primary keeps going.
+      max_slot_wal_keep_size: "4GB"
+
   # B-R1-09: continuous WAL archiving + base backups through the Barman Cloud
   # plugin to ObjectStore zitadel-pg-store (backup.yaml). See marga-pg for the
   # "archived_count rose while archiving to nowhere" finding.
