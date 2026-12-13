@@ -11,7 +11,16 @@ metadata:
 spec:
   instances: 2                       # HA pair: SSO down = every app's login down
   imageName: ghcr.io/cloudnative-pg/postgresql:16.4
-  primaryUpdateStrategy: unsupervised
+  # B-R2-HA-SYNC S7: supervised, like marga-pg and zitadel-pg. An operator
+  # or Barman Cloud plugin upgrade, or any change that rolls the pods (image,
+  # resources, a restart-requiring parameter), now updates the standby and
+  # then WAITS at the primary instead of switching over by itself: phase
+  # "Waiting for user action", the authentik Kustomization goes not Ready, and
+  # CnpgManualSwitchoverRequired pages after 15m. Finish it with a planned
+  # switchover: build/B-R2-CORE-PATTERN-fix/README.md, "Runbook: finishing a
+  # supervised update later" (the same procedure as marga and zitadel).
+  # Rollback: build/B-R2-HA-SYNC/S7/RUNBOOK.md.
+  primaryUpdateStrategy: supervised
   primaryUpdateMethod: switchover    # seconds of blip instead of a primary restart
 
   # The app role IS the owner; Vault holds its password. No superuser needed.
