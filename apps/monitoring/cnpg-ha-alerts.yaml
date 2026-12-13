@@ -262,3 +262,47 @@ spec:
           annotations:
             summary: "Every running CoreDNS replica is on a Synology VM"
             description: "A NAS outage would take cluster DNS down again. In a quiet moment delete one CoreDNS pod so it reschedules (the preferred anti-affinity sends it to hp-worker-01)."
+    # B-R2-HA-SYNC S5: marga-pg synchronous replication. Reads the
+    # primary-only custom query in apps/marga/marga-pg-sync-monitoring.yaml.
+    - name: marga-sync
+      rules:
+        # cnpg_marga_sync_* come from the custom query in
+        # apps/marga/marga-pg-sync-monitoring.yaml, run on the PRIMARY only. Chosen over
+        # cnpg_pg_replication_streaming_replicas, which is count(*) of
+        # pg_stat_replication with no state filter (measured, evidence/17), so a
+        # standby stuck in catchup would count as present.
+        - alert: MargaPgCommitsWaitingOnSync
+          expr: max(cnpg_marga_sync_syncrep_waiting{namespace="marga"}) > 0
+          for: 1m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "marga-pg: {{ $value }} commit(s) waiting for a standby acknowledgement for over 1m"
+            description: "Writes are paused (no quorum standby). Marga cannot save and downloads are refused. Bring a standby back. If both standbys are up but cut off from the primary (a silent partition the operator does not see), commits can wait indefinitely: use build/B-R2-HA-SYNC/S5/RUNBOOK.md R2 (stanza off) with founder approval."
+        - alert: MargaPgStandbyDegraded
+          expr: max(cnpg_marga_sync_quorum_standbys{namespace="marga"}) < 2
+          for: 5m
+          labels: {severity: warning, notify: slack}
+          annotations:
+            summary: "marga-pg: only {{ $value }} standby in the synchronous quorum (expected 2)"
+            description: "Commits still reach one standby (ANY 1). One more standby loss: writes go async (preferred) or pause (required). kubectl -n marga get pods -l cnpg.io/cluster=marga-pg -o wide"
+        - alert: MargaPgNoSyncStandby
+          expr: max(cnpg_marga_sync_quorum_standbys{namespace="marga"}) < 1
+          for: 1m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "marga-pg: NO standby in the synchronous quorum"
+            description: "With preferred: the primary now commits alone and the DEV-003 window is OPEN until a standby is back. With required: writes are paused. Bring a standby back."
+        - alert: MargaPgSyncReplicationOff
+          expr: max(cnpg_marga_sync_sync_configured{namespace="marga"}) < 1
+          for: 15m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "marga-pg: synchronous_standby_names is empty (DEV-003 control not in effect)"
+            description: "Either both standbys are down under preferred, or the synchronous stanza was removed. SHOW synchronous_standby_names on the primary."
+        - alert: MargaPgSyncMetricsMissing
+          expr: absent(cnpg_marga_sync_sync_configured{namespace="marga"})
+          for: 15m
+          labels: {severity: critical, notify: slack}
+          annotations:
+            summary: "Cannot see marga-pg's synchronous replication state"
+            description: "The custom query (ConfigMap marga-pg-sync-monitoring) is not producing metrics, so the marga-sync alerts can never fire. Check spec.monitoring.customQueriesConfigMap and the primary's exporter."

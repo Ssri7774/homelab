@@ -15,6 +15,7 @@ resources:
   - externalsecret-pdf-ca.yaml   # B-R2-FEE-ESTIMATES C: CA for the TLS hop to the PDF renderer (Vault kv/marga/pdf)
   - configmap.yaml
   - postgres-cluster.yaml
+  - marga-pg-sync-monitoring.yaml # B-R2-HA-SYNC S5: primary-only sync metrics
   - podmonitor.yaml              # B-R1-09: CNPG scrape that Prometheus actually selects
   - backup.yaml                 # B-R1-09: backup creds + ObjectStore + ScheduledBackup
   - deployment.yaml

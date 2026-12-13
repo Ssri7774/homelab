@@ -1,0 +1,39 @@
+# B-R2-HA-SYNC S5: custom CNPG exporter query for the marga-sync alerts.
+# Custom CNPG exporter query, run on the PRIMARY only (primary: true), read by
+# the cnpg_metrics_exporter role (pg_monitor). Produces:
+#   cnpg_marga_sync_quorum_standbys  standbys streaming AND in the sync quorum
+#   cnpg_marga_sync_syncrep_waiting  backends waiting for a standby ack (= a write pause)
+#   cnpg_marga_sync_sync_configured  1 if synchronous_standby_names is non-empty
+# Why not cnpg_pg_replication_streaming_replicas: it is count(*) of
+# pg_stat_replication with no state filter (evidence/17), so a standby stuck
+# in catchup counts as present.
+# The label `cnpg.io/reload: ""` makes CNPG pick up edits without a restart.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: marga-pg-sync-monitoring
+  namespace: marga
+  labels:
+    cnpg.io/reload: ""
+data:
+  queries: |
+    marga_sync:
+      primary: true
+      query: |
+        SELECT
+          (SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_replication
+             WHERE state = 'streaming' AND sync_state IN ('sync', 'quorum')) AS quorum_standbys,
+          (SELECT pg_catalog.count(*) FROM pg_catalog.pg_stat_activity
+             WHERE wait_event = 'SyncRep') AS syncrep_waiting,
+          (CASE WHEN pg_catalog.current_setting('synchronous_standby_names') = ''
+                THEN 0 ELSE 1 END) AS sync_configured
+      metrics:
+        - quorum_standbys:
+            usage: "GAUGE"
+            description: "Standbys streaming and in the synchronous quorum"
+        - syncrep_waiting:
+            usage: "GAUGE"
+            description: "Backends waiting for a synchronous standby acknowledgement"
+        - sync_configured:
+            usage: "GAUGE"
+            description: "1 if synchronous_standby_names is non-empty"

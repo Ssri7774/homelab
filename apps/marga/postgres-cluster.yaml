@@ -6,8 +6,8 @@ metadata:
   name: marga-pg
   namespace: marga
 spec:
-  # B-R2-HA-SYNC S4: three instances, still ASYNC (quorum sync is S5, after the
-  # drill). With required hostname anti-affinity and the control-plane
+  # B-R2-HA-SYNC S4: three instances (quorum sync since S5: see
+  # postgresql.synchronous below). With required hostname anti-affinity and the control-plane
   # exclusion below, the three land on the three workers: the new marga-pg-3
   # can only go to syno-worker-01. It is cloned with pg_basebackup from the
   # primary (no volume snapshots exist here) onto a new 8Gi LUN on the NAS.
@@ -15,6 +15,8 @@ spec:
   # two of the three pods run in VMs on it (DESIGN.md section 2).
   # Rollback: build/B-R2-HA-SYNC/S4/RUNBOOK.md (the removed instance's PV is
   # Retain, so its LUN keeps a copy of client data until it is reaped).
+  # Never go back to 2 instances while S5 (synchronous) is live: roll S5 back
+  # first (build/B-R2-HA-SYNC/S5/RUNBOOK.md).
   instances: 3
   imageName: ghcr.io/cloudnative-pg/postgresql:16.4
 
@@ -96,6 +98,35 @@ spec:
     # TLS. Negative test: qc/live/30-pg-verify-full-negative.sh P7.
     pg_hba:
       - hostnossl all all all reject
+    # B-R2-HA-SYNC S5 / DEV-003: quorum synchronous replication. A COMMIT
+    # returns only after its WAL is flushed on the primary AND on at least one
+    # healthy standby (synchronous_standby_names = ANY 1 (...)).
+    # Measured on a drill cluster with this exact stanza (S6, 13 Dec 2026,
+    # operator 1.30.2, same storage): 0 acknowledged writes lost on primary
+    # kill, operator-leader kill during failover, and one standby down for
+    # 10 min followed by the primary (the survivor was promoted); +19 ms median
+    # per commit; patching the stanza in was a reload, no restart.
+    #   one standby down   -> no pause; the operator shrinks the quorum to the
+    #                         survivor
+    #   both standbys down -> preferred: commits wait until the operator
+    #                         empties the list (28 s in the drill, standbys
+    #                         FENCED), then the primary commits ALONE
+    #                         (MargaPgNoSyncStandby). A silent partition of
+    #                         both standbys was not measured and may make
+    #                         commits wait indefinitely (S5 RUNBOOK R2).
+    # failoverQuorum: the operator promotes only a standby it can prove holds
+    # every synchronously committed transaction.
+    # D1 (founder): preferred, recommended from the S6 drill (S6/qc/RESULTS.md;
+    # required was not measured): a write pause is a full Marga outage
+    # (D8), and required turns "both standbys down" into exactly that.
+    # Prerequisites: S2 (standbys reconnect to marga-pg-rw BY NAME) and S4 live;
+    # gate at apply: both standbys streaming, lag ~0, no pending supervised
+    # update. Done only when FailoverQuorum/marga-pg lists both standbys.
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: preferred   # D1 (founder), recommended by the S6 drill
+      failoverQuorum: true
 
   storage:
     # synology-iscsi-ext4 = the iSCSI CSI class WITH an explicit fsType (ext4).
@@ -211,6 +242,17 @@ spec:
   # which is the one Prometheus actually uses. With the flag off the operator
   # deletes the PodMonitor it owns. The exporter on :9187 is unaffected: it runs
   # whatever this flag says.
+
+  # B-R2-HA-SYNC S5: primary-only sync metrics for the marga-sync alerts
+  # (marga-pg-sync-monitoring.yaml). The operator's defaulting webhook keeps
+  # cnpg-default-monitoring in the list next to it (server-side dry-run,
+  # S6/read/02; the drill scraped both). The drill had this list from
+  # creation, so whether ADDING it to a running cluster restarts anything is
+  # not proven: the gate (verify-s5 post) checks every pod and postmaster.
+  monitoring:
+    customQueriesConfigMap:
+      - name: marga-pg-sync-monitoring
+        key: queries
 
   # B-R1-09: continuous WAL archiving + base backups through the Barman Cloud
   # plugin to ObjectStore marga-pg-store (backup.yaml). isWALArchiver makes the
