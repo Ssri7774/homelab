@@ -1,0 +1,18 @@
+# Overlay for the hand-run Helm release `forgejo` (namespace forgejo).
+#
+# NOT reconciled by Flux: Flux applies ./apps only, and Forgejo stays outside it
+# on purpose (Forgejo hosts the repo Flux reads; see commit ba00394). Merging
+# this file changes nothing in the cluster. Apply it by hand on hp-master:
+#
+#   helm upgrade forgejo oci://code.forgejo.org/forgejo-helm/forgejo \
+#     --version 17.1.0 -n forgejo --reuse-values -f values-overlay.yaml
+#
+# --reuse-values is required: the release holds values that are not in git,
+# including the admin password. Without it they are dropped. Do not add
+# --atomic: a migration cannot be undone by rolling back the image alone.
+image:
+  tag: "15.0.15"        # the chart appends -rootless
+gitea:
+  config:
+    service:
+      DISABLE_REGISTRATION: true
