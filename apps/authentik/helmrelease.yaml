@@ -1,7 +1,7 @@
 # Authentik, homelab SSO at https://auth.whatsoever.au (LAN + tailnet only:
 # Technitium answers the name, there is NO Cloudflare public record for it).
 #
-# Chart pinned to 2026.8.6 (= app 2026.8.6), latest stable on 24 Nov 2026.
+# Chart pinned to 2026.8.7 (= app 2026.8.7), security release of 25 Nov 2026.
 # Upgrade one minor at a time and read the release notes first; Authentik
 # migrations are one-way.
 apiVersion: helm.toolkit.fluxcd.io/v2
@@ -22,7 +22,7 @@ spec:
   chart:
     spec:
       chart: authentik
-      version: "2026.8.6"
+      version: "2026.8.7"
       sourceRef:
         kind: HelmRepository
         name: authentik
