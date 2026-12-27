@@ -81,6 +81,35 @@ spec:
 
     server:
       replicas: 1
+      # Prefer hp-worker-01 (8 CPU, 16 GB): on 27 Dec 2026 I/O stalls on the
+      # NAS VM syno-worker-02 got this pod killed twice. Preferred only, so it
+      # still starts on a NAS node when hp-worker-01 is down.
+      # This block replaces the whole global.affinity preset, so the
+      # control-plane rule is repeated. The chart's soft podAntiAffinity is left
+      # out on purpose: with 1 replica it only pushes the new pod off
+      # hp-worker-01 at every rollout. Put it back if replicas goes above 1.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values: [hp-worker-01]
+      # Chart defaults (timeout 3 s, 3 failures) restart the only replica after
+      # a stall of about 30 s, and a restart costs about 2 min of SSO. These
+      # values allow about 60 s.
+      livenessProbe:
+        timeoutSeconds: 10
+        failureThreshold: 6
+      readinessProbe:
+        timeoutSeconds: 10
       resources:
         requests: {cpu: 100m, memory: 512Mi}
         limits: {memory: 1Gi}
