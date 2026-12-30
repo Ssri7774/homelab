@@ -18,6 +18,7 @@ resources:
   - cloudnative-pg
   - tailscale-operator
   - forgejo-runner
+  - synapden-reader
   # Marga: isolated Flux Kustomization -> ./apps/marga (do NOT add a bare `- marga`).
   - marga-kustomization.yaml
   # Zitadel: isolated Flux Kustomization -> ./apps/zitadel (mirror of marga).

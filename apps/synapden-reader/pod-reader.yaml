@@ -1,0 +1,36 @@
+# The login of the Synapden dashboard. It can list pods and do nothing else.
+# It holds no token, so this file can be kept in git.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: synapden
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pod-reader
+  namespace: synapden
+automountServiceAccountToken: false
+---
+# Pods are listed over all namespaces with one request, which only a ClusterRole can allow.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: synapden-pod-reader
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: synapden-pod-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: synapden-pod-reader
+subjects:
+  - kind: ServiceAccount
+    name: pod-reader
+    namespace: synapden
