@@ -1,0 +1,19 @@
+# LAN and tailnet only (no public DNS record). TLS uses Traefik's default wildcard certificate.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: home-assistant
+  namespace: home-assistant
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: ha.whatsoever.au
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: home-assistant
+                port:
+                  number: 80
