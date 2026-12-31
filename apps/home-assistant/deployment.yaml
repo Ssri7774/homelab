@@ -1,0 +1,55 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: home-assistant
+  namespace: home-assistant
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: home-assistant}
+  template:
+    metadata:
+      labels: {app: home-assistant}
+    spec:
+      # Host network so it can discover devices on the LAN (Cast, Roborock, Meross).
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        kubernetes.io/hostname: hp-worker-01
+      initContainers:
+        - name: first-config
+          image: ghcr.io/home-assistant/home-assistant:2026.12.4
+          command:
+            - sh
+            - -c
+            - |
+              [ -f /config/configuration.yaml ] || cat > /config/configuration.yaml <<'EOF'
+              default_config:
+              http:
+                use_x_forwarded_for: true
+                trusted_proxies:
+                  - 10.42.0.0/16
+              EOF
+          volumeMounts:
+            - {name: config, mountPath: /config}
+      containers:
+        - name: home-assistant
+          image: ghcr.io/home-assistant/home-assistant:2026.12.4
+          env:
+            - {name: TZ, value: Australia/Melbourne}
+          ports:
+            - {containerPort: 8123}
+          readinessProbe:
+            tcpSocket: {port: 8123}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: config, mountPath: /config}
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: home-assistant-config
