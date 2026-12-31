@@ -1,0 +1,74 @@
+# Nightly copy of Home Assistant backups to the Synology.
+# 03:00 an HA automation writes /config/backups/*.tar; 03:30 this job copies them.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: home-assistant-backup
+  namespace: home-assistant
+  annotations:
+    kustomize.toolkit.fluxcd.io/prune: disabled
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: synology-iscsi-ext4
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: home-assistant-backup-copy
+  namespace: home-assistant
+spec:
+  schedule: "30 3 * * *"
+  timeZone: Australia/Melbourne
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 1800
+      template:
+        spec:
+          restartPolicy: Never
+          nodeSelector:
+            kubernetes.io/hostname: hp-worker-01
+          containers:
+            - name: copy
+              image: ghcr.io/home-assistant/home-assistant:2026.12.4
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import pathlib, shutil, tarfile, time
+                  src, dst = pathlib.Path("/config/backups"), pathlib.Path("/nas")
+                  now, day = time.time(), 86400
+                  files = sorted(src.glob("*.tar"), key=lambda p: p.stat().st_mtime)
+                  for f in files:
+                      out = dst / f.name
+                      if not out.exists() or out.stat().st_size != f.stat().st_size:
+                          tmp = dst / (f.name + ".part")
+                          shutil.copy2(f, tmp)
+                          with tarfile.open(tmp) as t:
+                              t.getmembers()
+                          tmp.rename(out)
+                          print("copied", f.name, out.stat().st_size)
+                  # Fail loudly if last night's backup is missing; prune nothing then.
+                  if not files or now - files[-1].stat().st_mtime > 26 * 3600:
+                      raise SystemExit("no backup from the last 26 hours")
+                  for folder, keep in ((src, 7), (dst, 30)):
+                      for f in folder.glob("*.tar"):
+                          if now - f.stat().st_mtime > keep * day:
+                              f.unlink()
+                              print("removed old", f)
+                  print("on NAS:", len(list(dst.glob("*.tar"))))
+              volumeMounts:
+                - {name: config, mountPath: /config}
+                - {name: nas, mountPath: /nas}
+          volumes:
+            - name: config
+              persistentVolumeClaim:
+                claimName: home-assistant-config
+            - name: nas
+              persistentVolumeClaim:
+                claimName: home-assistant-backup
